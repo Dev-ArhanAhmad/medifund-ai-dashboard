@@ -546,7 +546,12 @@ def answer_question(question, data):
     data = data or {}
 
     if any(word in text for word in
-           ("sell", "sold", "sale", "sales", "biki", "bikri")):
+           ("sell", "sold", "sale", "sales", "biki", "bikri")) or (
+            any(phrase in text for phrase in
+                ("last month", "previous month", "pichle mahine",
+                 "pichlay mahine"))
+            and any(word in text for word in
+                    ("use", "used", "mostly", "most", "zyada"))):
         return _sales_history(data, text)
 
     # Stock-out first: "last month which medicine stock out"
