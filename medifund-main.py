@@ -26,6 +26,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import medifund_ai
+import welfare_engine
 
 st.set_page_config(
     page_title="MEDIFUND AI", layout="wide",
@@ -1192,6 +1193,8 @@ stock_alerts = low_stock_alerts(stock)
 unpaid = unpaid_invoices(
     tables, budget_year, selected_heads, payment_filter)
 member5 = alerts_for_member5(summary, stock_alerts)
+welfare_alerts = welfare_engine.get_patient_welfare_alerts(
+    stock, summary)
 
 # Main screen always keeps the full width. The Ask AI panel
 # is a fixed overlay on top of it (rendered at the end), so
@@ -1266,6 +1269,21 @@ def render_alerts_block(key_prefix):
     report_downloads(member5, "Download report",
                      f"{key_prefix}_member5", "alert_report")
 
+    st.subheader("Patient Welfare Alerts")
+    st.write("Essential items with 3 days or less of stock, "
+             "with priority and recommendation based on the "
+             "budget position. Management makes the final "
+             "decision.")
+    if welfare_alerts.empty:
+        st.write("No patient welfare alerts with the current "
+                 "filters.")
+    else:
+        show_table(welfare_alerts, "",
+                   f"{key_prefix}_welfare",
+                   "patient_welfare_alerts")
+        report_downloads(welfare_alerts, "Download report",
+                         f"{key_prefix}_welfare",
+                         "patient_welfare_alerts")
 
 with main_col:
     # ---------------- Overview ----------------
