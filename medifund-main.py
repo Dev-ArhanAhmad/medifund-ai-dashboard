@@ -189,6 +189,14 @@ st.markdown(
         height: 100% !important;
         border-radius: 4px !important;
     }
+    /* Charts must not capture finger/cursor drag while scrolling:
+       no zoom box, page scroll passes over every graph. */
+    .js-plotly-plot, .js-plotly-plot .plotly {
+        touch-action: pan-y !important;
+    }
+    .js-plotly-plot .draglayer {
+        cursor: default !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -894,6 +902,23 @@ def report_downloads(df, label, key, file_name):
             key=f"dl_csv_{key}")
 
 
+def show_chart(fig, width="stretch"):
+    """Show a chart fixed in place: no zoom, pan or toolbar.
+
+    Scrolling with a finger or cursor over a graph must scroll
+    the page, not zoom the graph or draw a selection box.
+    Hover values still work.
+    """
+    fig.update_layout(dragmode=False)
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
+    st.plotly_chart(
+        fig, width=width,
+        config={"displayModeBar": False, "scrollZoom": False,
+                "doubleClick": False, "showTips": False,
+                "responsive": True})
+
+
 # ============================================================
 # AI INTEGRATION SPACE - for Member 3
 # ============================================================
@@ -1194,7 +1219,7 @@ def render_alerts_block(key_prefix):
     fig.update_traces(textposition="outside", cliponaxis=False)
     fig.update_yaxes(range=[0, 145], title="Used %")
     fig.update_xaxes(title="", automargin=True)
-    st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+    show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
 
     st.subheader("Low-stock alerts")
     st.write("Items with 7 days or less of stock. Essential items "
@@ -1221,7 +1246,7 @@ def render_alerts_block(key_prefix):
             y="item_name", orientation="h",
             title="Lowest stock items (days remaining)")
         fig.update_layout(yaxis={"categoryorder": "total descending"})
-        st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+        show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
 
     st.subheader("Unpaid invoices")
     if unpaid.empty:
@@ -1289,13 +1314,13 @@ with main_col:
             with st.container(border=True):
                 st.metric("Total Budget", f"Rs. {total_budget:,.2f} m")
                 st.caption(f"{budget_change:+.1f}% vs previous budget year")
-                st.plotly_chart(mini_chart(list(yearly_totals.values)),
+                show_chart(mini_chart(list(yearly_totals.values)),
                                 width="stretch")
         with kpi2:
             with st.container(border=True):
                 st.metric("Used (Exposure)", f"Rs. {total_used:,.2f} m")
                 st.caption(f"{used_pct_total:.1f}% of total budget used")
-                st.plotly_chart(mini_chart(month_values, kind="bar",
+                show_chart(mini_chart(month_values, kind="bar",
                                            colour="#E5534B",
                                            labels=month_labels),
                                 width="stretch")
@@ -1303,7 +1328,7 @@ with main_col:
             with st.container(border=True):
                 st.metric("Remaining", f"Rs. {total_remaining:,.2f} m")
                 st.caption(f"{100 - used_pct_total:.1f}% of budget remaining")
-                st.plotly_chart(mini_chart(remaining_by_year,
+                show_chart(mini_chart(remaining_by_year,
                                            colour="#57AB5A"),
                                 width="stretch")
         with kpi4:
@@ -1324,7 +1349,7 @@ with main_col:
                     unsafe_allow_html=True)
                 st.caption(f"{budget_alert_count} budget, "
                            f"{len(stock_alerts)} low-stock alerts")
-                st.plotly_chart(mini_chart(
+                show_chart(mini_chart(
                     day_values, kind="bar", colour="#D29922",
                     labels=day_labels), width="stretch")
 
@@ -1345,7 +1370,7 @@ with main_col:
                 var_name="Measure", value_name="Rs. million")
             fig = grouped_budget_chart(
                 chart_data, "Revised budget vs exposure (used)")
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig, width="stretch")
         with right:
             st.subheader("Used percent by account head")
             fig = px.bar(summary, x="Account Head", y="Used %",
@@ -1356,7 +1381,7 @@ with main_col:
             fig.update_traces(textposition="outside", cliponaxis=False)
             fig.update_yaxes(range=[0, 145], title="Used %")
             fig.update_xaxes(title="", automargin=True)
-            st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+            show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
 
         left, right = st.columns(2)
         with left:
@@ -1366,7 +1391,7 @@ with main_col:
                          title="Revised budget share (Rs. million)")
             fig.add_annotation(text=f"Rs. {total_budget:,.0f} m",
                                showarrow=False, font_size=18)
-            st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+            show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
         with right:
             st.subheader("Top items by daily use")
             top_items = stock.sort_values(
@@ -1388,7 +1413,7 @@ with main_col:
                           color="Account Head",
                           title="Revised budget by year, stacked by head "
                                 "(Rs. million)")
-            st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+            show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
         with right:
             st.subheader("Budget bridge")
             fig = go.Figure(go.Waterfall(
@@ -1401,7 +1426,7 @@ with main_col:
                 measure=["absolute", "relative", "relative", "relative",
                          "total"]))
             fig.update_layout(title="From budget to remaining (Rs. million)")
-            st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+            show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
 
         st.subheader("Monthly invoices and orders")
         trend = monthly_trend(tables, budget_year, selected_heads)
@@ -1412,7 +1437,7 @@ with main_col:
                           markers=True,
                           title="Invoice amount and order value per month "
                                 "(Rs. million)")
-            st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+            show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
             show_table(trend, "Monthly invoices and orders data",
                        "overview_trend", "monthly_trend", expanded=False)
 
@@ -1445,7 +1470,7 @@ with main_col:
                             title="Invoice and order amount by head and "
                                   "month (Rs. million)",
                             labels=dict(color="Rs. million"))
-            st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+            show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
 
         left, right = st.columns(2)
         with left:
@@ -1459,7 +1484,7 @@ with main_col:
                 labels={"stock_days_remaining": "Stock days remaining",
                         "average_daily_consumption":
                         "Average daily consumption"})
-            st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+            show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
         with right:
             st.subheader("Running out soonest")
             soonest = stock.sort_values("stock_days_remaining").head(10).copy()
@@ -1517,7 +1542,7 @@ with main_col:
                     orientation="h",
                     title="Most used items (average daily consumption)")
                 fig.update_layout(yaxis={"categoryorder": "total ascending"})
-                st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+                show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
             with right:
                 level_counts = head_stock["Stock Level"].value_counts()
                 level_data = pd.DataFrame({
@@ -1526,7 +1551,7 @@ with main_col:
                 fig = px.bar(level_data, x="Stock Level", y="Items",
                              title="Items by stock level "
                                    "(Critical, Warning, Watch, OK)")
-                st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+                show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
             dept_table = head_stock.copy()
             dept_table["Stock Cover (days)"] = dept_table[
                 "stock_days_remaining"]
@@ -1552,7 +1577,7 @@ with main_col:
         fig = grouped_budget_chart(
             chart_data,
             "Approved, revised, cash released and exposure")
-        st.plotly_chart(fig, width="stretch")
+        show_chart(fig, width="stretch")
         show_table(summary, "", "budget_summary",
                    "budget_summary")
 
@@ -1562,7 +1587,7 @@ with main_col:
                       color="Account Head", markers=True,
                       title="Revised budget by year and account head "
                             "(Rs. million)")
-        st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+        show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
         show_table(yearly, "Yearly budget trend data", "budget_yearly",
                    "yearly_budget_trend", expanded=False)
 
@@ -1596,7 +1621,7 @@ with main_col:
                 hovermode="x unified")
             fig.update_xaxes(automargin=True, type="category")
             fig.update_yaxes(automargin=True)
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig, width="stretch")
             show_table(trend, "Monthly invoices and orders data",
                        "budget_trend", "monthly_trend", expanded=False)
 
@@ -1630,7 +1655,7 @@ with main_col:
             column = st.selectbox("Numeric column for chart", numeric_cols)
             fig = px.histogram(sheet_df, x=column,
                                title=f"Distribution of {column}")
-            st.plotly_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
+            show_chart(slim_bars(fig) if fig.data and fig.data[0].type == "bar" else fig, width="stretch")
         st.subheader("Whole data file")
         st.write("Download every sheet together as one Excel workbook, "
                  "or the alert report as CSV.")
