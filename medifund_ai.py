@@ -198,6 +198,24 @@ def _most_used(data, question):
                       "Stock Days", "Level"], rows))
 
 
+def _sales_history(data, question):
+    """Honest answer for medicine sales / last-month use.
+
+    The loaded file has invoice and order amounts by account
+    head, but no item-level sales or issue history by date.
+    Stock is a one-day snapshot with average daily use, so a
+    last-month best-selling medicine cannot be calculated.
+    Show current highest daily use instead, clearly labelled.
+    """
+    return ("The loaded file does not contain item-level medicine "
+            "sales or issue history by date, so last month's "
+            "most-sold medicine cannot be calculated from this "
+            "data. Invoices and orders only show amounts by "
+            "account head. Stock is a one-day snapshot.\n\n"
+            "From the current stock snapshot, highest daily use "
+            "is:\n\n" + _most_used(data, "medicine"))
+
+
 def _compare_heads(data):
     summary, year = _budget_summary(data)
     if summary.empty:
@@ -252,6 +270,87 @@ def _running_out(data, essential_only=False):
              else "Items running out first:\n\n")
     return title + _table(
         ["Item", "Account Head", "Stock Days", "Essential", "Level"], rows)
+
+
+def _stock_out(data, text):
+    """Stock-out question, answered honestly from stock snapshots.
+
+    The bundled stock sheets are one snapshot (stock_as_of_date),
+    with no last-month stock history, so a last-month stock-out
+    cannot be named from this data. If the data ever holds zero
+    stock or several snapshot dates, those are reported instead.
+    Either way the medicines/items that will stock out soonest
+    (critical, 3 days or less, essential first) are listed.
+    """
+    stock = _stock(data)
+    if stock.empty:
+        return "No stock data is available in the loaded file."
+    medicine_only = any(word in text for word in
+                        ("medicine", "medicines", "drug", "drugs"))
+    if medicine_only:
+        stock = stock[stock["Source Sheet"] == "Medicine_Stock"]
+    subject = "medicine" if medicine_only else "item"
+    dates = pd.to_datetime(stock.get("stock_as_of_date"),
+                           errors="coerce").dropna()
+    snapshots = sorted(dates.dt.normalize().unique())
+    stock = stock.assign(_snapshot=pd.to_datetime(
+        stock.get("stock_as_of_date"), errors="coerce").dt.normalize())
+
+    def rows_for(frame):
+        ordered = frame.assign(
+            _essential_rank=(
+                frame["essential_item_flag"].astype(str) != "Yes"
+            ).astype(int)).sort_values(
+                ["_essential_rank", "stock_days_remaining"])
+        return [[item["item_name"], item["Account Head"],
+                 f"{item['available_stock']:,.2f}",
+                 f"{item['stock_days_remaining']:.0f}",
+                 item["essential_item_flag"], item["Stock Level"]]
+                for _, item in ordered.iterrows()]
+
+    headers = ["Item", "Account Head", "Available Stock",
+               "Stock Days Left", "Essential", "Level"]
+    if len(snapshots) > 1:
+        latest, previous = snapshots[-1], snapshots[-2]
+        now = stock[stock["_snapshot"] == latest]
+        before = stock[stock["_snapshot"] == previous]
+        before_stock = dict(zip(before["item_id"].astype(str),
+                                before["available_stock"]))
+        gone = now[(now["available_stock"] <= 0) & now["item_id"]
+                   .astype(str).map(before_stock).fillna(0).gt(0)]
+        missing_ids = set(before.loc[before["available_stock"] > 0,
+                                     "item_id"].astype(str)) - set(
+                                         now["item_id"].astype(str))
+        missing = before[before["item_id"].astype(str).isin(missing_ids)]
+        stocked_out = pd.concat([gone, missing], ignore_index=True)
+        intro = (f"Comparing the stock snapshots of "
+                 f"{pd.Timestamp(previous):%d %B %Y} and "
+                 f"{pd.Timestamp(latest):%d %B %Y}: ")
+        if stocked_out.empty:
+            return intro + (f"no {subject} stocked out between "
+                            "those dates.")
+        return (intro + f"these {subject}s stocked out:\n\n"
+                + _table(headers, rows_for(stocked_out)))
+
+    snapshot_text = (f"{pd.Timestamp(snapshots[0]):%d %B %Y}"
+                     if snapshots else "the loaded file")
+    zero = stock[stock["available_stock"] <= 0]
+    if not zero.empty:
+        return (f"These {subject}s are out of stock in the "
+                f"{snapshot_text} snapshot:\n\n"
+                + _table(headers, rows_for(zero)))
+    critical = stock[stock["stock_days_remaining"] <= 3]
+    answer = (
+        f"The stock data is a single snapshot dated {snapshot_text}. "
+        "It has no last-month stock history, so it cannot say which "
+        f"{subject} stocked out last month. No {subject} is at zero "
+        "stock in this snapshot.\n\n")
+    if critical.empty:
+        return answer + (f"No {subject} is critical (3 days or less) "
+                         "right now.")
+    return (answer + f"These {len(critical)} {subject}s are critical "
+            "(3 days or less left, essential first) and will stock "
+            "out soonest:\n\n" + _table(headers, rows_for(critical)))
 
 
 def _low_stock_count(data):
@@ -446,6 +545,22 @@ def answer_question(question, data):
     text = str(question).lower().strip()
     data = data or {}
 
+    if any(word in text for word in
+           ("sell", "sold", "sale", "sales", "biki", "bikri")):
+        return _sales_history(data, text)
+
+    # Stock-out first: "last month which medicine stock out"
+    # must not fall through to prediction or the fallback list.
+    if any(phrase in text for phrase in
+           ("stock out", "stocked out", "out of stock", "stockout",
+            "khatam")) or (
+            any(phrase in text for phrase in
+                ("last month", "previous month", "pichle mahine",
+                 "pichlay mahine"))
+            and any(word in text for word in
+                    ("stock", "medicine", "drug", "item"))):
+        return _stock_out(data, text)
+
     # Prediction first, so "predict next month" is not treated
     # as a plain monthly data question.
     if any(word in text for word in
@@ -514,6 +629,7 @@ def answer_question(question, data):
         "- Which account head is over budget?\n"
         "- Compare budget use of all account heads\n"
         "- Which essential items run out first?\n"
+        "- Which medicines will stock out soonest?\n"
         "- How many critical items are there?\n"
         "- What is the remaining budget?\n"
         "- Show unpaid invoices\n"
