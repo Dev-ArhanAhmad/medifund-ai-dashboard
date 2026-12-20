@@ -3,7 +3,7 @@
 # Offline, rule-based retrieval over the MEDIFUND data.
 # No API key and no internet are needed.
 #
-# The dashboard (healthcare.py) keeps its layout and design.
+# The dashboard (medifund-main.py) keeps its layout and design.
 # It only calls:
 #
 #     answer_question(question, data)
@@ -17,6 +17,7 @@
 # estimates. The system only alerts and suggests; management
 # makes the final decision.
 
+import difflib
 import re
 
 import pandas as pd
@@ -227,6 +228,30 @@ def _compare_heads(data):
     return (f"Budget comparison for {year} (Rs. million):\n\n"
             + _table(["Account Head", "Budget", "Used", "Remaining",
                       "Used %", "Status"], rows))
+
+
+def _cost_head(data, lowest=True):
+    """Lowest/highest-cost account head, amount and percent."""
+    summary, year = _budget_summary(data)
+    if summary.empty:
+        return "No budget data is available in the loaded file."
+    by_amount = summary.sort_values("Used", ascending=lowest)
+    by_percent = summary.sort_values("Used %", ascending=lowest)
+    lowest_amount = by_amount.iloc[0]
+    lowest_percent = by_percent.iloc[0]
+    rows = [[row["Account Head"], _money(row["Budget"]),
+             _money(row["Used"]), _money(row["Remaining"]),
+             f"{row['Used %']:.1f}%", row["Status"]]
+            for _, row in by_amount.iterrows()]
+    label = "lowest-cost" if lowest else "highest-cost"
+    percent_label = "lowest" if lowest else "highest"
+    return (f"For {year}, the {label} account head by used "
+            f"amount is {lowest_amount['Account Head']}, with "
+            f"{_money(lowest_amount['Used'])} used. By budget "
+            f"used percent, {lowest_percent['Account Head']} is "
+            f"{percent_label} at {lowest_percent['Used %']:.1f}% used.\n\n"
+            + _table(["Account Head", "Budget", "Used",
+                      "Remaining", "Used %", "Status"], rows))
 
 
 def _over_budget(data):
@@ -528,8 +553,103 @@ def _predict_budget_exhaustion(data):
             "change this, so treat it as an early warning, not a promise.")
 
 
+def _low_cost_head(data):
+    return _cost_head(data, lowest=True)
+
+
+def _high_cost_head(data):
+    return _cost_head(data, lowest=False)
+
+
+def _normalize_question(text):
+    """Add closest known keywords so small spelling mistakes
+    and similar wording still match a data topic."""
+    known = [
+        "budget", "head", "account", "cost", "critical",
+        "warning", "safe", "stock", "medicine", "item",
+        "essential", "unpaid", "invoice", "order", "payment",
+        "remaining", "total", "compare", "predict", "forecast",
+        "summer", "winter", "alert", "low", "lowest", "cheap",
+        "high", "highest", "expensive", "used", "use", "sell",
+        "sold", "month", "year", "department", "spending",
+    ]
+    words = re.findall(r"[a-z]+", text)
+    additions = []
+    for word in words:
+        if word not in known and len(word) >= 4:
+            match = difflib.get_close_matches(
+                word, known, n=1, cutoff=0.78)
+            if match:
+                additions.append(match[0])
+    return text + (" " + " ".join(additions) if additions else "")
+
+
+def _similar_answer(data, text):
+    """Closest matching loaded-data answer for similar wording.
+
+    Exact supported questions are handled earlier. This layer
+    recognises related words and combinations, for example
+    "critical low cost", and returns the nearest budget and
+    stock data instead of only listing sample questions.
+    """
+    has = lambda words: any(word in text for word in words)
+    cost_topic = has(("cost", "kharcha", "spending", "expense",
+                      "budget", "head", "account", "department"))
+    low_cost = has(("low", "lowest", "cheap", "cheapest",
+                    "minimum", "kam")) and cost_topic
+    high_cost = has(("high", "highest", "expensive", "maximum",
+                     "zyada")) and cost_topic
+    critical = has(("critical", "danger", "risk", "khatra"))
+    stock_topic = has(("stock", "medicine", "medicines", "drug",
+                       "item", "items", "essential"))
+
+    if critical and (low_cost or high_cost):
+        parts = ["Closest matching data from the loaded file:",
+                 _over_budget(data)]
+        parts.append(_low_cost_head(data) if low_cost
+                     else _high_cost_head(data))
+        parts.append(_low_stock_count(data))
+        parts.append(_running_out(data, essential_only=True))
+        return "\n\n".join(parts)
+    if low_cost:
+        return _low_cost_head(data)
+    if high_cost:
+        return _high_cost_head(data)
+    if critical and stock_topic:
+        return (_low_stock_count(data) + "\n\n"
+                + _running_out(data, essential_only=True))
+    if critical or has(("warning", "safe", "over budget",
+                        "exceed")):
+        return _over_budget(data) + "\n\n" + _compare_heads(data)
+    if has(("alert", "alerts")):
+        return (_over_budget(data) + "\n\n"
+                + _low_stock_count(data) + "\n\n"
+                + _running_out(data, essential_only=True))
+    if stock_topic and has(("low", "less", "kam", "finish",
+                            "khatam", "run out", "running out",
+                            "soon", "days")):
+        return _running_out(
+            data, essential_only="essential" in text)
+    if stock_topic and has(("use", "used", "usage", "daily",
+                            "top", "most", "highest", "zyada")):
+        return _most_used(data, text)
+    if has(("unpaid", " pending ", "payment", "invoice",
+            "invoices", "bill", "bills")):
+        return _unpaid(data)
+    if has(("remaining", "bacha", "left")) and cost_topic:
+        return _budget_totals(data)
+    if cost_topic:
+        return _compare_heads(data)
+    if stock_topic:
+        return _running_out(
+            data, essential_only="essential" in text)
+    if has(("year", "saal", "annual")):
+        return _compare_years(data, text)
+    return None
+
+
 # ============================================================
-# Main entry point used by healthcare.py
+# Main entry point used by medifund-main.py
 # ============================================================
 
 def answer_question(question, data):
@@ -542,7 +662,7 @@ def answer_question(question, data):
     """
     if not question or not str(question).strip():
         return "Please type a question about the MEDIFUND data."
-    text = str(question).lower().strip()
+    text = _normalize_question(str(question).lower().strip())
     data = data or {}
 
     if any(word in text for word in
@@ -596,6 +716,16 @@ def answer_question(question, data):
             "top items", "top medicine")):
         return _most_used(data, text)
     if any(phrase in text for phrase in
+           ("low cost", "lowest cost", "cheapest", "kam kharcha",
+            "sab se kam kharcha", "minimum cost")):
+        if "critical" not in text:
+            return _low_cost_head(data)
+    if any(phrase in text for phrase in
+           ("high cost", "highest cost", "most expensive",
+            "zyada kharcha", "maximum cost")):
+        if "critical" not in text:
+            return _high_cost_head(data)
+    if any(phrase in text for phrase in
            ("over budget", "over-budget", "exceed")):
         return _over_budget(data)
     if any(phrase in text for phrase in
@@ -627,6 +757,10 @@ def answer_question(question, data):
     item_answer = _find_item(data, text)
     if item_answer:
         return item_answer
+
+    similar = _similar_answer(data, text)
+    if similar:
+        return similar
 
     return (
         "I can answer from the loaded MEDIFUND data. Try asking:\n"
